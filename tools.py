@@ -1246,6 +1246,14 @@ def _glob(pattern: str, path: str | None = None) -> str:
             if any(ch in part for ch in "*?["):
                 split_idx = i
                 break
+        if split_idx == len(parts):
+            # A literal absolute path is itself the only possible match.
+            # Appending "*" instead searched a directory's children and made
+            # an existing file look missing.
+            try:
+                return str(p) if p.exists() or p.is_symlink() else "No files matched"
+            except OSError as e:
+                return f"Error: {e}"
         base = Path(*parts[:split_idx]) if split_idx > 0 else Path(p.anchor)
         rel_pattern = str(Path(*parts[split_idx:])) if split_idx < len(parts) else "*"
         if path:
