@@ -38,7 +38,7 @@ class TestGetClipboardCommand:
         """Linux with no clipboard tool should return (None, None)."""
         with patch("sys.platform", "linux"):
             with patch(
-                "subprocess.run", return_value=type("R", (), {"returncode": 1})()
+                "shutil.which", return_value=None
             ):
                 copy_cmd, paste_cmd = ClipboardUtils._get_clipboard_command()
                 assert copy_cmd is None
@@ -46,18 +46,11 @@ class TestGetClipboardCommand:
 
     def test_linux_xclip_found(self) -> None:
         """Linux with xclip should return xclip commands."""
-        call_count = 0
-
-        def fake_run(cmd, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            # First call checks 'which xclip' — succeed
-            # Subsequent calls check other tools — fail
-            r = type("R", (), {"returncode": 0 if call_count == 1 else 1})()
-            return r
+        def find_tool(name):
+            return "/usr/bin/xclip" if name == "xclip" else None
 
         with patch("sys.platform", "linux"):
-            with patch("subprocess.run", side_effect=fake_run):
+            with patch("shutil.which", side_effect=find_tool):
                 copy_cmd, paste_cmd = ClipboardUtils._get_clipboard_command()
                 assert copy_cmd == "xclip -selection clipboard"
                 assert paste_cmd == "xclip -selection clipboard -o"

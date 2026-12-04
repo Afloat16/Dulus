@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-import os
+import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
+
+
+_LINUX_CLIPBOARDS = (
+    ("xclip -selection clipboard", "xclip -selection clipboard -o"),
+    ("xsel --clipboard --input", "xsel --clipboard --output"),
+    ("wl-copy", "wl-paste"),
+)
+_CLIPBOARD_TIMEOUT = 5
 
 
 class ClipboardUtils:
@@ -36,21 +43,22 @@ class ClipboardUtils:
         elif sys.platform == "win32":
             return ("clip", None)  # Windows paste is more complex
         else:
-            # Linux — try xclip, xsel, wl-copy in order
-            for copy_cmd, paste_cmd in [
-                ("xclip -selection clipboard", "xclip -selection clipboard -o"),
-                ("xsel --clipboard --input", "xsel --clipboard --output"),
-                ("wl-copy", "wl-paste"),
-            ]:
-                tool = copy_cmd.split()[0]
-                result = subprocess.run(
-                    ["which", tool],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                if result.returncode == 0:
+            for copy_cmd, paste_cmd in _LINUX_CLIPBOARDS:
+                if shutil.which(copy_cmd.split()[0]):
                     return (copy_cmd, paste_cmd)
             return (None, None)
+
+    @staticmethod
+    def _candidate_commands() -> Iterator[tuple[str, Optional[str]]]:
+        """Try the detected provider first, then other installed Linux backends."""
+        copy_cmd, paste_cmd = ClipboardUtils._get_clipboard_command()
+        if copy_cmd is None:
+            return
+        yield copy_cmd, paste_cmd
+        if sys.platform not in ("darwin", "win32"):
+            for candidate_copy, candidate_paste in _LINUX_CLIPBOARDS:
+                if candidate_copy != copy_cmd and shutil.which(candidate_copy.split()[0]):
+                    yield candidate_copy, candidate_paste
 
     @staticmethod
     def copy_text(text: str) -> bool:
@@ -63,17 +71,21 @@ class ClipboardUtils:
             True if the copy succeeded, False otherwise.
         """
         try:
-            copy_cmd, _ = ClipboardUtils._get_clipboard_command()
-            if copy_cmd is None:
-                return False
-
-            if sys.platform == "win32":
-                subprocess.run(["clip"], input=text.encode("utf-16-le"), check=True)
-            else:
-                subprocess.run(copy_cmd.split(), input=text.encode("utf-8"), check=True)
-            return True
+            encoding = "utf-16-le" if sys.platform == "win32" else "utf-8"
+            for copy_cmd, _ in ClipboardUtils._candidate_commands():
+                try:
+                    subprocess.run(
+                        copy_cmd.split(), input=text.encode(encoding), check=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=_CLIPBOARD_TIMEOUT,
+                    )
+                    return True
+                except Exception:
+                    # Installed X11 tools may have no display on Wayland.
+                    continue
         except Exception:
-            return False
+            pass
+        return False
 
     @staticmethod
     def paste_text() -> str:
@@ -83,14 +95,20 @@ class ClipboardUtils:
             The clipboard text, or empty string if unavailable.
         """
         try:
-            _, paste_cmd = ClipboardUtils._get_clipboard_command()
-            if paste_cmd is None:
-                return ""
-
-            result = subprocess.run(paste_cmd.split(), capture_output=True, text=True)
-            return result.stdout
+            for _, paste_cmd in ClipboardUtils._candidate_commands():
+                if paste_cmd is None:
+                    continue
+                try:
+                    result = subprocess.run(
+                        paste_cmd.split(), capture_output=True, text=True, check=True,
+                        encoding="utf-8", errors="replace", timeout=_CLIPBOARD_TIMEOUT,
+                    )
+                    return result.stdout
+                except Exception:
+                    continue
         except Exception:
-            return ""
+            pass
+        return ""
 
     @staticmethod
     def copy_file_content(
