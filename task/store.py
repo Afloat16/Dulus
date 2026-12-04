@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -81,23 +82,23 @@ def create_task(
             status=task_status,
             owner=owner,
             active_form=active_form,
-            metadata=metadata or {},
+            metadata=deepcopy(metadata) if metadata is not None else {},
         )
         _tasks[task.id] = task
         _save()
-        return task
+        return deepcopy(task)
 
 
 def get_task(task_id: str) -> Task | None:
     with _lock:
         _load()
-        return _tasks.get(str(task_id))
+        return deepcopy(_tasks.get(str(task_id)))
 
 
 def list_tasks() -> list[Task]:
     with _lock:
         _load()
-        return list(_tasks.values())
+        return deepcopy(list(_tasks.values()))
 
 
 def update_task(
@@ -150,7 +151,7 @@ def update_task(
                 if v is None:
                     task.metadata.pop(k, None)
                 else:
-                    task.metadata[k] = v
+                    task.metadata[k] = deepcopy(v)
             updated_fields.append("metadata")
 
         if add_blocks:
@@ -179,7 +180,7 @@ def update_task(
             task.updated_at = datetime.now().isoformat()
             _save()
 
-        return task, updated_fields
+        return deepcopy(task), updated_fields
 
 
 def delete_task(task_id: str) -> bool:
