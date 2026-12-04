@@ -262,7 +262,19 @@ def make_snapshot(
 
     # Add/update files that were edited this turn — back up their CURRENT state
     if tracked_edits:
-        for path in tracked_edits:
+        for path, before_edit in tracked_edits.items():
+            if path not in prev_backups:
+                # The first edit gives us the file state shared by every
+                # earlier checkpoint, including the initial empty snapshot.
+                # Preserve that state before recording this turn's result.
+                if before_edit is None or (_backups_dir(session_id) / before_edit).is_file():
+                    baseline = FileBackup(
+                        backup_filename=before_edit,
+                        version=_file_versions.get(path, 0),
+                        backup_time=now,
+                    )
+                    for earlier in snapshots:
+                        earlier.file_backups.setdefault(path, baseline)
             p = Path(path)
             if p.exists():
                 try:
@@ -287,7 +299,7 @@ def make_snapshot(
                 # File was deleted during the turn (unlikely but possible)
                 new_backups[path] = FileBackup(
                     backup_filename=None,
-                    version=_file_versions.get(path, 0),
+                    version=_next_version(path),
                     backup_time=now,
                 )
 

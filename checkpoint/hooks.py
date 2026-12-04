@@ -12,6 +12,7 @@ from . import store
 
 _current_session_id: str | None = None
 _tracked_edits: dict[str, str | None] = {}   # file_path → backup_filename
+_failed_backups: set[str] = set()
 
 
 def set_session(session_id: str) -> None:
@@ -27,6 +28,7 @@ def get_tracked_edits() -> dict[str, str | None]:
 def reset_tracked() -> None:
     """Clear tracked edits after a snapshot is created."""
     _tracked_edits.clear()
+    _failed_backups.clear()
 
 
 # ── Backup logic ────────────────────────────────────────────────────────────
@@ -35,10 +37,16 @@ def _backup_before_write(file_path: str) -> None:
     """Back up a file before it is modified (first-write-wins per snapshot interval)."""
     if _current_session_id is None:
         return
-    if file_path in _tracked_edits:
+    if file_path in _tracked_edits or file_path in _failed_backups:
         return  # already backed up this interval
 
+    existed = Path(file_path).exists()
     backup_name = store.track_file_edit(_current_session_id, file_path)
+    if existed and backup_name is None:
+        # None means a newly created file. A failed backup must not make an
+        # existing file eligible for deletion when rewinding an older turn.
+        _failed_backups.add(file_path)
+        return
     _tracked_edits[file_path] = backup_name
 
 
