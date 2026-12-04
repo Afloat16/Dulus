@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from config import atomic_write_text
+
 from .types import FileBackup, Snapshot, MAX_SNAPSHOTS
 
 # Max file size to back up (1 MB)
@@ -180,16 +182,18 @@ def _load_snapshots(session_id: str) -> list[Snapshot]:
         return []
 
 
-def _save_snapshots(session_id: str, snapshots: list[Snapshot]) -> None:
+def _save_snapshots(session_id: str, snapshots: list[Snapshot]) -> bool:
     f = _snapshots_file(session_id)
     if not _safe_mkdir(f.parent):
-        return
+        return False
     data = [s.to_dict() for s in snapshots]
     try:
-        f.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_text(f, json.dumps(data, indent=2, ensure_ascii=False))
     except OSError as e:
         # ENOSPC and friends: drop the checkpoint rather than the session.
         print(f"[checkpoint] could not persist snapshots: {e}")
+        return False
+    return True
 
 
 # ── Public API ───────────────────────────────────────────────────────────────
@@ -313,7 +317,8 @@ def make_snapshot(
     if len(snapshots) > MAX_SNAPSHOTS:
         snapshots = snapshots[-MAX_SNAPSHOTS:]
 
-    _save_snapshots(session_id, snapshots)
+    if not _save_snapshots(session_id, snapshots):
+        return None
     return snapshot
 
 
