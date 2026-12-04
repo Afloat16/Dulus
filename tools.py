@@ -564,7 +564,11 @@ def _read(file_path: str, limit: int | None = None, offset: int | None = None) -
         # Threshold for "large" file: 10MB
         size = p.stat().st_size
         if size < 10 * 1024 * 1024:
-            lines = p.open("r", encoding="utf-8", errors="replace", newline="").read().splitlines(keepends=True)
+            # Use the same physical newline boundaries as the streaming path.
+            # str.splitlines() also splits form feeds and Unicode separators,
+            # which made offsets depend on whether the file crossed 10 MB.
+            with p.open("r", encoding="utf-8", errors="replace", newline="") as f:
+                lines = f.readlines()
             total = len(lines)
             start = offset or 0
             chunk = lines[start:start + effective_limit]
@@ -601,7 +605,7 @@ def _line_count(file_path: str) -> str:
         return f"Error: file not found: {file_path}"
     try:
         count = 0
-        with p.open("rb") as f:
+        with p.open("r", encoding="utf-8", errors="replace", newline="") as f:
             for line in f:
                 count += 1
         return f"File: {file_path}\nTotal lines: {count}"
