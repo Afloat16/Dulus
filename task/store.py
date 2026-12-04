@@ -100,6 +100,29 @@ def list_tasks() -> list[Task]:
         return list(_tasks.values())
 
 
+def _validate_dependencies(task_id: str, blocks: list[str], blocked_by: list[str]) -> None:
+    """Validate the proposed graph before mutating any task fields."""
+    edges = [(task_id, target) for target in blocks]
+    edges.extend((source, task_id) for source in blocked_by)
+    graph = {key: set(task.blocks) for key, task in _tasks.items()}
+    for source, target in edges:
+        if source not in graph or target not in graph:
+            raise ValueError("Task dependency references a missing task")
+        if source == target:
+            raise ValueError("Task dependency cannot reference itself")
+        graph[source].add(target)
+    for source, target in edges:
+        pending = [target]
+        visited: set[str] = set()
+        while pending:
+            current = pending.pop()
+            if current == source:
+                raise ValueError("Task dependency would create a cycle")
+            if current not in visited:
+                visited.add(current)
+                pending.extend(graph.get(current, ()))
+
+
 def update_task(
     task_id: str,
     subject: str | None = None,
@@ -118,6 +141,9 @@ def update_task(
         if task is None:
             return None, []
 
+        add_blocks = list(dict.fromkeys(str(value) for value in (add_blocks or [])))
+        add_blocked_by = list(dict.fromkeys(str(value) for value in (add_blocked_by or [])))
+        _validate_dependencies(task.id, add_blocks, add_blocked_by)
         updated_fields: list[str] = []
 
         if subject is not None and subject != task.subject:

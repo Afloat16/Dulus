@@ -160,17 +160,20 @@ def _task_update(
             return f"Task #{task_id} deleted."
         return f"Error: task #{task_id} not found."
 
-    task, updated_fields = update_task(
-        task_id,
-        subject=subject,
-        description=description,
-        status=status,
-        active_form=active_form,
-        owner=owner,
-        add_blocks=add_blocks or [],
-        add_blocked_by=add_blocked_by or [],
-        metadata=metadata,
-    )
+    try:
+        task, updated_fields = update_task(
+            task_id,
+            subject=subject,
+            description=description,
+            status=status,
+            active_form=active_form,
+            owner=owner,
+            add_blocks=add_blocks or [],
+            add_blocked_by=add_blocked_by or [],
+            metadata=metadata,
+        )
+    except ValueError as exc:
+        return f"Error: {exc}"
     if task is None:
         return f"Error: task #{task_id} not found."
     if not updated_fields:
