@@ -15,6 +15,7 @@ overview of available memories.
 from __future__ import annotations
 
 import difflib
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -158,12 +159,28 @@ class MemoryEntry:
 
 import unicodedata
 
-def _slugify(name: str) -> str:
-    """Convert name to a filesystem-safe slug (max 60 chars)."""
+def _legacy_slugify(name: str) -> str:
     s = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode('ascii')
     s = s.lower().strip().replace(" ", "_")
     s = re.sub(r"[^a-z0-9_]", "", s)
     return s[:60]
+
+
+def _slugify(name: str) -> str:
+    """Preserve ASCII slugs and disambiguate titles that lose Unicode content."""
+    if not name.strip():
+        raise ValueError("Memory name must not be empty")
+    slug = _legacy_slugify(name)
+    normalized = unicodedata.normalize("NFKD", name)
+    loses_content = any(
+        not char.isascii() and not unicodedata.combining(char) and not char.isspace()
+        for char in normalized
+    )
+    if slug and not loses_content:
+        return slug
+    identity = unicodedata.normalize("NFC", name).strip().casefold()
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    return f"{slug[:43] or 'memory'}_{digest}"
 
 
 def parse_frontmatter(text: str) -> tuple[dict, str]:
@@ -261,6 +278,21 @@ def _format_entry_md(entry: MemoryEntry) -> str:
 
 # ── Core storage operations ────────────────────────────────────────────────
 
+def _memory_path(mem_dir: Path, name: str) -> Path:
+    preferred = mem_dir / f"{_slugify(name)}.md"
+    legacy = mem_dir / f"{_legacy_slugify(name)}.md"
+    if preferred != legacy and not preferred.exists() and legacy.is_file():
+        # Existing Unicode notes remain editable, but another title must never
+        # reuse a lossy legacy filename merely because its ASCII slug matches.
+        try:
+            meta, _ = parse_frontmatter(legacy.read_text(encoding="utf-8"))
+            if meta.get("name") == name:
+                return legacy
+        except (OSError, UnicodeError):
+            pass
+    return preferred
+
+
 def save_memory(entry: MemoryEntry, scope: str = "user") -> None:
     """Write/update a memory file and rebuild the index for that scope.
 
@@ -284,8 +316,7 @@ def save_memory(entry: MemoryEntry, scope: str = "user") -> None:
     entry.content = strip_embedded_frontmatter(entry.content or "")
     mem_dir = get_memory_dir(scope)
     mem_dir.mkdir(parents=True, exist_ok=True)
-    slug = _slugify(entry.name)
-    fp = mem_dir / f"{slug}.md"
+    fp = _memory_path(mem_dir, entry.name)
     fp.write_text(_format_entry_md(entry), encoding="utf-8")
     entry.file_path = str(fp)
     entry.scope = scope
@@ -307,8 +338,7 @@ def delete_memory(name: str, scope: str = "user") -> None:
             pass
         return
     mem_dir = get_memory_dir(scope)
-    slug = _slugify(name)
-    fp = mem_dir / f"{slug}.md"
+    fp = _memory_path(mem_dir, name)
     if fp.exists():
         fp.unlink()
     _rewrite_index(scope)
@@ -494,12 +524,11 @@ def check_conflict(entry: "MemoryEntry", scope: str = "user") -> dict | None:
     Returns a dict with the existing memory's key fields if a conflict is found,
     or None if no existing file or if the content is identical.
     """
-    slug = _slugify(entry.name)
     # A same-named memory anywhere on the read path counts as a conflict, so a
     # profile is warned before shadowing an inherited base memory.
     fp = None
     for mem_dir in get_memory_read_dirs(scope):
-        cand = mem_dir / f"{slug}.md"
+        cand = _memory_path(mem_dir, entry.name)
         if cand.exists():
             fp = cand
             break
