@@ -52,7 +52,10 @@ def _tfidf_vectors(docs: List[str]) -> Tuple[List[Counter], Dict[str, int]]:
         tf = Counter(tokens)
         vec: Counter = Counter()
         for term, count in tf.items():
-            idf = math.log(n / (1 + vocab[term]))
+            # Smooth numerator and denominator, then keep a positive floor.
+            # Otherwise a term in n-1 documents gets zero weight and an exact
+            # query can disappear entirely from a small memory collection.
+            idf = math.log((1 + n) / (1 + vocab[term])) + 1.0
             vec[term] = count * idf  # type: ignore[assignment]  # tf-idf weight (float)
         vectors.append(vec)
     return vectors, vocab
