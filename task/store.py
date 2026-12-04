@@ -17,6 +17,7 @@ _lock = threading.Lock()
 
 _tasks: dict[str, Task] = {}
 _loaded = False
+_loaded_path: Path | None = None
 
 
 # ── persistence ───────────────────────────────────────────────────────────────
@@ -26,10 +27,13 @@ def _tasks_file() -> Path:
 
 
 def _load() -> None:
-    global _loaded
-    if _loaded:
+    global _loaded, _loaded_path
+    f = _tasks_file().resolve()
+    if _loaded and _loaded_path == f:
         return
-    f = _tasks_file()
+    # The process can switch workspaces without restarting. A cache loaded
+    # from the previous project must never be saved into the new one.
+    _tasks.clear()
     if f.exists():
         try:
             data = json.loads(f.read_text())
@@ -39,6 +43,7 @@ def _load() -> None:
         except Exception:
             pass
     _loaded = True
+    _loaded_path = f
 
 
 def _save() -> None:
@@ -196,6 +201,7 @@ def delete_task(task_id: str) -> bool:
 def clear_all_tasks() -> None:
     """Remove all tasks (used in tests)."""
     with _lock:
+        _load()
         _tasks.clear()
         _save()
 
