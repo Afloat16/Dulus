@@ -167,6 +167,32 @@ def _next_version(file_path: str) -> int:
     return v
 
 
+def _copy_backup(session_id: str, file_path: str) -> tuple[str, int]:
+    """Copy into an exclusively created backup, preserving earlier versions.
+
+    Counters restart with the process, while a resumed session's backups do
+    not. Exclusive creation also prevents concurrent writers from reusing a
+    filename between checking its existence and copying the file.
+    """
+    bdir = _backups_dir(session_id)
+    while True:
+        version = _next_version(file_path)
+        backup_name = f"{_path_hash(file_path)}@v{version}"
+        backup_path = bdir / backup_name
+        try:
+            target = backup_path.open("xb")
+        except FileExistsError:
+            continue
+        try:
+            with target, open(file_path, "rb") as source:
+                shutil.copyfileobj(source, target)
+            shutil.copystat(file_path, backup_path)
+        except BaseException:
+            backup_path.unlink(missing_ok=True)
+            raise
+        return backup_name, version
+
+
 # ── Load / save snapshots JSON ──────────────────────────────────────────────
 
 def _load_snapshots(session_id: str) -> list[Snapshot]:
@@ -222,11 +248,8 @@ def track_file_edit(session_id: str, file_path: str) -> str | None:
             return None
 
     # Copy file to backups/
-    version = _next_version(file_path)
-    backup_name = f"{_path_hash(file_path)}@v{version}"
-    backup_path = bdir / backup_name
     try:
-        shutil.copy2(str(p), str(backup_path))
+        backup_name, _ = _copy_backup(session_id, file_path)
     except Exception as e:
         print(f"[checkpoint] backup failed for {file_path}: {e}")
         return None
@@ -271,11 +294,8 @@ def make_snapshot(
                     continue
                 if size > _MAX_FILE_SIZE:
                     continue
-                version = _next_version(path)
-                backup_name = f"{_path_hash(path)}@v{version}"
-                bdir = _backups_dir(session_id)
                 try:
-                    shutil.copy2(str(p), str(bdir / backup_name))
+                    backup_name, version = _copy_backup(session_id, path)
                 except Exception:
                     continue
                 new_backups[path] = FileBackup(
