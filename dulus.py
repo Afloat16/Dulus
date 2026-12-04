@@ -9367,19 +9367,33 @@ def cmd_export(args: str, state, config) -> bool:
             encoding="utf-8",
         )
     else:
+        def code_block(text: str, language: str = "") -> str:
+            # Tool output can itself contain Markdown fences.
+            longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+            fence = "`" * max(3, longest + 1)
+            return f"{fence}{language}\n{text}\n{fence}"
+
         lines = []
-        for m in state.messages:
-            role = m.get("role", "unknown")
-            content = m.get("content", "")
-            if isinstance(content, list):
-                content = "(structured content)"
-            if role == "user":
-                lines.append(f"## User\n\n{content}\n")
-            elif role == "assistant":
-                lines.append(f"## Assistant\n\n{content}\n")
-            elif role == "tool":
-                name = m.get("name", "tool")
-                lines.append(f"### Tool: {name}\n\n```\n{content[:2000]}\n```\n")
+        for message in state.messages:
+            role = str(message.get("role", "unknown"))
+            content = message.get("content", "")
+            structured = not isinstance(content, str)
+            text = json.dumps(content, indent=2, ensure_ascii=False) if structured else content
+            if role == "tool":
+                name = message.get("name", "tool")
+                rendered = code_block(text, "json" if structured else "")
+                lines.append(f"### Tool: {name}\n\n{rendered}\n")
+            else:
+                rendered = code_block(text, "json") if structured else text
+                lines.append(f"## {role.capitalize()}\n\n{rendered}\n")
+
+            metadata = {
+                key: value for key, value in message.items() if key not in ("role", "content")
+            }
+            if metadata:
+                encoded = json.dumps(metadata, indent=2, ensure_ascii=False)
+                lines.append("Message metadata:\n\n" + code_block(encoded, "json") + "\n")
+
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text("\n".join(lines), encoding="utf-8")
 
