@@ -189,6 +189,15 @@ def delete_task(task_id: str) -> bool:
         if task_id not in _tasks:
             return False
         del _tasks[task_id]
+        # Remove both directions of the graph edge. Otherwise deleted
+        # blockers keep surviving tasks blocked indefinitely (or are reused
+        # accidentally when a later task receives the deleted numeric ID).
+        now = datetime.now().isoformat()
+        for task in _tasks.values():
+            if task_id in task.blocks or task_id in task.blocked_by:
+                task.blocks = [item for item in task.blocks if item != task_id]
+                task.blocked_by = [item for item in task.blocked_by if item != task_id]
+                task.updated_at = now
         _save()
         return True
 
