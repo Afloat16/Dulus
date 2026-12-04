@@ -9394,13 +9394,7 @@ def cmd_fork(args: str, state, config) -> bool:
     /fork <turn_index> - fork at the specified turn (0-based)
     """
     import asyncio
-    from pathlib import Path
-
-    _sf_path = Path(__file__).resolve().parent / "dulus" / "session_fork.py"
-    _sf_spec = __import__('importlib.util').util.spec_from_file_location("session_fork", _sf_path)
-    _sf_mod = __import__('importlib.util').util.module_from_spec(_sf_spec)
-    _sf_spec.loader.exec_module(_sf_mod)
-    SessionFork = _sf_mod.SessionFork
+    from dulus_tools.session_fork import SessionFork
 
     session_id = config.get("_session_id", "")
     if not session_id:
@@ -9458,13 +9452,7 @@ def cmd_undo(_args: str, state, config) -> bool:
     /undo - remove the most recent turn
     """
     import asyncio
-    from pathlib import Path
-
-    _sf_path = Path(__file__).resolve().parent / "dulus" / "session_fork.py"
-    _sf_spec = __import__('importlib.util').util.spec_from_file_location("session_fork", _sf_path)
-    _sf_mod = __import__('importlib.util').util.module_from_spec(_sf_spec)
-    _sf_spec.loader.exec_module(_sf_mod)
-    SessionFork = _sf_mod.SessionFork
+    from dulus_tools.session_fork import SessionFork
 
     session_id = config.get("_session_id", "")
     if not session_id:
@@ -9496,12 +9484,7 @@ def cmd_add_dir(args: str, _state, config) -> bool:
     /add-dir list    - list added directories
     /add-dir remove <path> - remove a directory
     """
-    from pathlib import Path
-    _adm_path = Path(__file__).resolve().parent / "dulus" / "add_dir_manager.py"
-    _adm_spec = __import__('importlib.util').util.spec_from_file_location("add_dir_manager", _adm_path)
-    _adm_mod = __import__('importlib.util').util.module_from_spec(_adm_spec)
-    _adm_spec.loader.exec_module(_adm_mod)
-    AddDirManager = _adm_mod.AddDirManager
+    from dulus_tools.add_dir_manager import AddDirManager
 
     manager_key = "_add_dir_manager"
     manager = config.get(manager_key)
@@ -9542,12 +9525,7 @@ def cmd_import(args: str, state, config) -> bool:
     /import <file_path>  - import from .json, .md, or .txt
     /import <session_id> - import from another Dulus session
     """
-    from pathlib import Path
-    _ei_path = Path(__file__).resolve().parent / "dulus" / "export_import.py"
-    _ei_spec = __import__('importlib.util').util.spec_from_file_location("export_import", _ei_path)
-    _ei_mod = __import__('importlib.util').util.module_from_spec(_ei_spec)
-    _ei_spec.loader.exec_module(_ei_mod)
-    SessionImporter = _ei_mod.SessionImporter
+    from dulus_tools.export_import import SessionImporter
 
     arg = args.strip()
     if not arg:
