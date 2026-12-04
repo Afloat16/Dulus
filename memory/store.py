@@ -15,6 +15,7 @@ overview of available memories.
 from __future__ import annotations
 
 import difflib
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -164,6 +165,17 @@ def _slugify(name: str) -> str:
     s = s.lower().strip().replace(" ", "_")
     s = re.sub(r"[^a-z0-9_]", "", s)
     return s[:60]
+
+
+def _parse_confidence(value: object = 1.0) -> float:
+    """Read editable metadata without letting one typo disable all memories."""
+    try:
+        confidence = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return 1.0
+    if not math.isfinite(confidence):
+        return 1.0
+    return min(1.0, max(0.0, confidence))
 
 
 def parse_frontmatter(text: str) -> tuple[dict, str]:
@@ -349,7 +361,7 @@ def load_entries(scope: str = "user") -> list[MemoryEntry]:
                 created=meta.get("created", ""),
                 scope=scope,
                 hall=meta.get("hall", ""),
-                confidence=float(meta.get("confidence", 1.0)),
+                confidence=_parse_confidence(meta.get("confidence", 1.0)),
                 source=meta.get("source", "user"),
                 last_used_at=meta.get("last_used_at", ""),
                 conflict_group=meta.get("conflict_group", ""),
@@ -513,7 +525,7 @@ def check_conflict(entry: "MemoryEntry", scope: str = "user") -> dict | None:
         return None
     return {
         "existing_content": existing_content.strip(),
-        "existing_confidence": float(meta.get("confidence", 1.0)),
+        "existing_confidence": _parse_confidence(meta.get("confidence", 1.0)),
         "existing_created": meta.get("created", ""),
         "existing_source": meta.get("source", "user"),
     }
