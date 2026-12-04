@@ -840,29 +840,25 @@ def _edit(file_path: str, old_string: str, new_string: str, replace_all: bool = 
         lf_count = content.count("\n")
         is_pure_crlf = crlf_count > 0 and crlf_count == lf_count
 
-        # Normalize line endings to avoid \r\n vs \n mismatch during matching
-        content_norm = content.replace("\r\n", "\n")
+        # Match LF and CRLF interchangeably without normalizing the entire
+        # file. In a mixed-ending file, normalization rewrote unrelated lines.
         old_norm = old_string.replace("\r\n", "\n")
         new_norm = new_string.replace("\r\n", "\n")
+        match_pattern = re.compile(r"\r?\n".join(re.escape(part) for part in old_norm.split("\n")))
 
-        count = content_norm.count(old_norm)
+        count = sum(1 for _ in match_pattern.finditer(content))
         if count == 0:
             return "Error: old_string not found in file. Please ensure EXACT match, including all exact leading spaces/indentation and trailing newlines."
         if count > 1 and not replace_all:
             return (f"Error: old_string appears {count} times. "
                     "Provide more context to make it unique, or use replace_all=true.")
 
-        old_content_norm = content_norm
-        new_content_norm = content_norm.replace(old_norm, new_norm) if replace_all else \
-                           content_norm.replace(old_norm, new_norm, 1)
-
-        # Restore CRLF only for pure-CRLF files; mixed or LF-only files stay as LF
-        if is_pure_crlf:
-            final_content = new_content_norm.replace("\n", "\r\n")
-            old_content_final = content
-        else:
-            final_content = new_content_norm
-            old_content_final = content_norm
+        replacement = new_norm.replace("\n", "\r\n") if is_pure_crlf else new_string
+        # A callable keeps backslashes in the replacement literal, too.
+        final_content = match_pattern.sub(
+            lambda _match: replacement, content, count=0 if replace_all else 1
+        )
+        old_content_final = content
                       
         # Encode before opening (see _write); bytes keep line endings as-is.
         try:
