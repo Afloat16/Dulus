@@ -41,7 +41,9 @@ def list_files_git(root: Path | str, scope: Optional[str] = None) -> List[str]:
 
     *scope* optionally restricts to a sub-directory (relative to *root*).
     """
-    cmd = ["git", "ls-files"]
+    # NUL-delimited output preserves non-ASCII, quotes and embedded newlines;
+    # the default output C-quotes these paths and is not directly usable.
+    cmd = ["git", "ls-files", "-z", "--"]
     if scope:
         cmd.append(scope)
     try:
@@ -49,12 +51,11 @@ def list_files_git(root: Path | str, scope: Optional[str] = None) -> List[str]:
             cmd,
             cwd=str(root),
             capture_output=True,
-            text=True,
             timeout=5,
         )
         if result.returncode != 0:
             return []
-        return [line for line in result.stdout.splitlines() if line]
+        return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
     except Exception:
         return []
 
