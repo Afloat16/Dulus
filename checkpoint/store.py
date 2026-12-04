@@ -42,8 +42,20 @@ def _checkpoints_root() -> Path:
     return Path.home() / ".dulus" / "checkpoints"
 
 
+def _checkpoint_child(parent: Path, name: str) -> Path:
+    """Resolve only a single, nonsymlink component inside the checkpoint store."""
+    if not isinstance(name, str) or name in ("", ".", "..") or any(
+        character in name for character in ("/", "\\", "\x00", ":")
+    ):
+        raise ValueError("Invalid checkpoint path component")
+    child = parent / name
+    if child.is_symlink() or child.resolve().parent != parent.resolve():
+        raise ValueError("Invalid checkpoint path outside its store")
+    return child
+
+
 def _session_dir(session_id: str) -> Path:
-    return _checkpoints_root() / session_id
+    return _checkpoint_child(_checkpoints_root(), session_id)
 
 
 def _safe_mkdir(path: Path) -> bool:
@@ -61,7 +73,7 @@ def _safe_mkdir(path: Path) -> bool:
 
 
 def _backups_dir(session_id: str) -> Path:
-    d = _session_dir(session_id) / "backups"
+    d = _checkpoint_child(_session_dir(session_id), "backups")
     _safe_mkdir(d)
     return d
 
@@ -69,7 +81,7 @@ def _backups_dir(session_id: str) -> Path:
 def _snapshots_file(session_id: str) -> Path:
     d = _session_dir(session_id)
     _safe_mkdir(d)
-    return d / "snapshots.json"
+    return _checkpoint_child(d, "snapshots.json")
 
 
 def _path_hash(file_path: str) -> str:
@@ -363,7 +375,7 @@ def rewind_files(session_id: str, snapshot_id: int) -> list[str]:
                     restored.append(f"deleted: {file_path}")
             else:
                 # Restore from backup
-                backup_path = bdir / fb.backup_filename
+                backup_path = _checkpoint_child(bdir, fb.backup_filename)
                 if backup_path.exists():
                     p = Path(file_path)
                     p.parent.mkdir(parents=True, exist_ok=True)
