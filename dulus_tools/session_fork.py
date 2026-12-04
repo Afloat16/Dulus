@@ -12,6 +12,7 @@ import shutil
 import re
 import os
 import time
+import tempfile
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
@@ -177,10 +178,6 @@ class SessionFork:
         Returns:
             The new session ID (directory name).
         """
-        new_session_id = f"{title_prefix.lower()}-{int(time.time())}"
-        new_dir = self._session_dir.parent / new_session_id
-        new_dir.mkdir(parents=True, exist_ok=True)
-
         wire_path = self._session_dir / "wire.jsonl"
 
         if turn_index is not None:
@@ -188,12 +185,22 @@ class SessionFork:
         else:
             lines = self._read_all_lines(wire_path)
 
-        new_wire = new_dir / "wire.jsonl"
-        with open(new_wire, "w", encoding="utf-8") as fh:
-            for line in lines:
-                fh.write(line + "\n")
+        # Allocate a fresh directory atomically: a second fork or undo in the
+        # same second must never reopen and overwrite an earlier fork.
+        prefix = re.sub(r"[^a-z0-9_-]+", "-", title_prefix.lower()).strip("-_") or "fork"
+        new_dir = Path(tempfile.mkdtemp(
+            prefix=f"{prefix}-{int(time.time())}-", dir=self._session_dir.parent
+        ))
+        try:
+            new_wire = new_dir / "wire.jsonl"
+            with open(new_wire, "w", encoding="utf-8") as fh:
+                for line in lines:
+                    fh.write(line + "\n")
+        except BaseException:
+            shutil.rmtree(new_dir, ignore_errors=True)
+            raise
 
-        return new_session_id
+        return new_dir.name
 
     # ------------------------------------------------------------------ #
     #  Undo
