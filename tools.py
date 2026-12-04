@@ -1302,6 +1302,7 @@ def _grep_python_pure(pattern: str, search_path: Path, glob_pat: str | None = No
             continue
         lines = text.splitlines()
         file_results = []
+        next_context_line = 0
         for i, line in enumerate(lines, start=1):
             if compiled.search(line):
                 if output_mode == "files_with_matches":
@@ -1311,13 +1312,16 @@ def _grep_python_pure(pattern: str, search_path: Path, glob_pat: str | None = No
                     file_results.append(1)
                 else:
                     # content mode with optional context
-                    start_ctx = max(0, i - context - 1)
+                    # Merge overlapping windows so repeated context cannot
+                    # consume the output budget before later matches appear.
+                    start_ctx = max(next_context_line, i - context - 1)
                     end_ctx = min(len(lines), i + context)
                     ctx_lines = lines[start_ctx:end_ctx]
                     ctx_nums = list(range(start_ctx + 1, end_ctx + 1))
                     for ln_num, ln_text in zip(ctx_nums, ctx_lines):
-                        marker = ":" if ln_num == i else "-"
+                        marker = ":" if compiled.search(ln_text) else "-"
                         file_results.append(f"{fp}:{ln_num}{marker}{ln_text}")
+                    next_context_line = end_ctx
         if output_mode == "count" and file_results:
             results.append(f"{fp}:{len(file_results)}")
         elif output_mode == "content" and file_results:
