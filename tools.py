@@ -1671,6 +1671,8 @@ def _notebook_edit(
         return "Error: file must be a Jupyter notebook (.ipynb)"
     if not p.exists():
         return f"Error: notebook not found: {notebook_path}"
+    if cell_type is not None and cell_type not in ("code", "markdown"):
+        return "Error: cell_type must be 'code' or 'markdown'"
 
     try:
         nb = json.loads(p.read_text(encoding="utf-8"))
@@ -1702,8 +1704,12 @@ def _notebook_edit(
         if cell_type and cell_type != target.get("cell_type"):
             target["cell_type"] = cell_type
         if target.get("cell_type") == "code":
+            target.pop("attachments", None)
             target["execution_count"] = None
             target["outputs"] = []
+        else:
+            target.pop("execution_count", None)
+            target.pop("outputs", None)
 
     elif edit_mode == "insert":
         if not cell_type:
