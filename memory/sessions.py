@@ -12,20 +12,37 @@ def search_session_history(query: str, max_results: int = 5) -> list[dict]:
     Checks both history.json (master) and daily/ copier directories.
     Returns list of hits: {session_id, saved_at, hits: [{role, content_snippet}]}.
     """
-    query = query.lower()
-    all_sessions = []
+    query = query.strip().lower()
+    if not query or max_results <= 0:
+        return []
+    sessions_by_id: dict[str, dict] = {}
+
+    def add_session(record: object) -> None:
+        if not isinstance(record, dict):
+            return
+        sid = record.get("session_id")
+        if not isinstance(sid, str) or not sid or not isinstance(record.get("messages"), list):
+            return
+        previous = sessions_by_id.get(sid)
+        if previous is None or str(record.get("saved_at", "")) > str(previous.get("saved_at", "")):
+            sessions_by_id[sid] = record
+
+    def add_history(data: object) -> None:
+        if isinstance(data, dict) and isinstance(data.get("sessions"), list):
+            for record in data["sessions"]:
+                add_session(record)
 
     # 1. Load history.json (master file)
     if SESSION_HIST_FILE.exists():
         try:
             data = json.loads(SESSION_HIST_FILE.read_text(encoding="utf-8", errors="replace"))
-            all_sessions.extend(data.get("sessions", []))
+            add_history(data)
         except Exception:
             pass
     
     # WSL Fallback: If in WSL and history is empty, check Windows home host
     import sys
-    if not all_sessions and sys.platform == "linux" and Path("/mnt/c").exists():
+    if not sessions_by_id and sys.platform == "linux" and Path("/mnt/c").exists():
         # Heuristic: try common Windows user paths
         # This is a bit of a hack but helpful for users running in WSL
         # who didn't symlink their .dulus folder yet.
@@ -37,28 +54,21 @@ def search_session_history(query: str, max_results: int = 5) -> list[dict]:
                 win_hist = udir / ".dulus" / "sessions" / "history.json"
                 if win_hist.exists():
                     data = json.loads(win_hist.read_text(encoding="utf-8", errors="replace"))
-                    all_sessions.extend(data.get("sessions", []))
+                    add_history(data)
                     break
         except Exception:
             pass
 
-    # 2. SUPPLEMENT: Scan daily folders for sessions not in history (if any)
-    # This ensures we don't miss the absolute latest if history.json wasn't written yet
-    known_ids = {s.get("session_id") for s in all_sessions if s.get("session_id")}
-    
+    # 2. Merge daily copies by their payload IDs. A daily save may be newer
+    # than history.json, and session IDs can themselves contain underscores.
     if DAILY_DIR.exists():
         for day_dir in sorted(DAILY_DIR.iterdir(), reverse=True):
             if not day_dir.is_dir():
                 continue
             for session_file in sorted(day_dir.glob("session_*.json"), reverse=True):
                 try:
-                    # Quick check: session ID is in filename session_HHMMSS_sid.json
-                    sid = session_file.stem.split("_")[-1]
-                    if sid in known_ids:
-                        continue
-                    
                     s_data = json.loads(session_file.read_text(encoding="utf-8", errors="replace"))
-                    all_sessions.append(s_data)
+                    add_session(s_data)
                 except Exception:
                     continue
 
@@ -74,7 +84,9 @@ def search_session_history(query: str, max_results: int = 5) -> list[dict]:
     min_hits = max(1, (len(q_tokens) + 1) // 2)
 
     # Search most recent sessions first (this is where answers usually live)
-    all_sessions.sort(key=lambda s: str(s.get("saved_at", "")), reverse=True)
+    all_sessions = sorted(
+        sessions_by_id.values(), key=lambda s: str(s.get("saved_at", "")), reverse=True
+    )
 
     results = []
     for sess in all_sessions:
@@ -85,6 +97,8 @@ def search_session_history(query: str, max_results: int = 5) -> list[dict]:
         session_hits = []
         best_score = 0
         for msg in messages:
+            if not isinstance(msg, dict):
+                continue
             content = msg.get("content", "")
             if not isinstance(content, str):
                 continue
