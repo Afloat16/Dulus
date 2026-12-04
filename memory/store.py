@@ -166,52 +166,47 @@ def _slugify(name: str) -> str:
     return s[:60]
 
 
+def _split_frontmatter(text: str) -> tuple[str, str] | None:
+    """Split one complete leading metadata block at whole delimiter lines."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].rstrip(" \t\r\n") != "---":
+        return None
+    for index, line in enumerate(lines[1:], 1):
+        if line.rstrip(" \t\r\n") != "---":
+            continue
+        block = "".join(lines[1:index])
+        nonempty = [value for value in block.splitlines() if value.strip()]
+        if not nonempty or not any(":" in value for value in nonempty[:8]):
+            return None
+        return block, "".join(lines[index + 1:])
+    return None
+
+
 def parse_frontmatter(text: str) -> tuple[dict, str]:
-    """Parse ---\\nkey: value\\n---\\nbody format.
-
-    Stacked leading frontmatter blocks (double-FM corruption) are peeled
-    until a real body remains. First block wins for each meta key so a
-    later ``description: test`` seed cannot clobber the live description.
-
-    Returns:
-        (meta_dict, body_str)
-    """
-    if not text.startswith("---"):
-        return {}, text
+    """Parse leading metadata blocks, keeping the first value for each key."""
     meta: dict = {}
     rest = text
     peeled = 0
-    while rest.startswith("---"):
-        parts = rest.split("---", 2)
-        if len(parts) < 3:
+    while peeled < 9:
+        parts = _split_frontmatter(rest)
+        if parts is None:
             break
-        block = parts[1]
-        # Refuse to treat markdown thematic breaks / non-kv blobs as FM
-        lines = [ln for ln in block.strip().splitlines() if ln.strip()]
-        if not lines or not any(":" in ln for ln in lines[:8]):
-            break
-        for line in block.strip().splitlines():
+        block, remainder = parts
+        for line in block.splitlines():
             if ":" in line:
                 key, _, val = line.partition(":")
-                k = key.strip()
-                if k and k not in meta:
-                    meta[k] = val.strip()
-        rest = parts[2].lstrip("\n")
+                key = key.strip()
+                if key and key not in meta:
+                    meta[key] = val.strip()
+        rest = remainder.lstrip("\r\n")
         peeled += 1
-        # Safety: never spin forever on pathological input
-        if peeled > 8:
-            break
-    return meta, rest.strip()
+    return (meta, rest.strip()) if peeled else ({}, text)
 
 
 def has_stacked_frontmatter(text: str) -> bool:
-    """True if *text* has more than one leading ``---`` frontmatter block."""
-    if not text.startswith("---"):
-        return False
-    parts = text.split("---", 2)
-    if len(parts) < 3:
-        return False
-    return parts[2].lstrip("\n").startswith("---")
+    """True only when two complete metadata blocks lead the document."""
+    first = _split_frontmatter(text)
+    return first is not None and _split_frontmatter(first[1].lstrip("\r\n")) is not None
 
 
 def strip_embedded_frontmatter(content: str) -> str:
@@ -224,8 +219,8 @@ def strip_embedded_frontmatter(content: str) -> str:
     if not content:
         return content
     # Preserve pure body; only peel when it looks like a full document
-    candidate = content.lstrip("\n")
-    if not candidate.startswith("---"):
+    candidate = content.lstrip("\r\n")
+    if _split_frontmatter(candidate) is None:
         return content
     _, body = parse_frontmatter(candidate)
     return body
