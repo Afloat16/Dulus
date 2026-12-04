@@ -173,39 +173,53 @@ def save_session(state, config: dict, session_id: str | None = None) -> str:
     return sid
 
 def delete_session(session_id: str) -> bool:
-    """Delete all session files related to the given ID. Returns True if any deleted."""
-    if not session_id:
+    """Delete files whose saved session ID matches exactly, including named saves."""
+    if not isinstance(session_id, str) or not session_id:
         return False
 
     deleted = False
+    directories = [SESSIONS_DIR]
+    try:
+        directories.extend(
+            path for path in DAILY_DIR.iterdir() if not path.is_symlink() and path.is_dir()
+        )
+    except OSError:
+        pass
 
-    # 1. Daily sessions
-    if DAILY_DIR.exists():
-        for d in DAILY_DIR.iterdir():
-            if d.is_dir():
-                for p in d.glob(f"*{session_id}*"):
-                    try:
-                        p.unlink()
-                        deleted = True
-                    except: pass
-
-    # 2. Root sessions (includes session_latest.json and manual /save files)
-    if SESSIONS_DIR.exists():
-        for p in SESSIONS_DIR.glob(f"*{session_id}*"):
-            try:
-                p.unlink()
-                deleted = True
-            except: pass
-
-    # 3. Update history.json
-    if SESSION_HIST_FILE.exists():
+    for directory in directories:
         try:
-            hist = json.loads(SESSION_HIST_FILE.read_text())
-            original_len = len(hist.get("sessions", []))
-            hist["sessions"] = [s for s in hist.get("sessions", []) if s.get("session_id") != session_id]
-            if len(hist["sessions"]) < original_len:
-                SESSION_HIST_FILE.write_text(json.dumps(hist, indent=2, default=str), encoding="utf-8")
+            candidates = list(directory.iterdir())
+        except OSError:
+            continue
+        for path in candidates:
+            if path == SESSION_HIST_FILE or path.suffix.lower() != ".json":
+                continue
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(data, dict) or data.get("session_id") != session_id:
+                    continue
+                path.unlink()
+                _scan_cache.pop(str(path), None)
                 deleted = True
-        except: pass
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                continue
+
+    # Preserve unrecognized history rows and commit only the matching removal.
+    try:
+        hist = json.loads(SESSION_HIST_FILE.read_text(encoding="utf-8"))
+        if isinstance(hist, dict) and isinstance(hist.get("sessions"), list):
+            previous = hist["sessions"]
+            remaining = [
+                row for row in previous
+                if not isinstance(row, dict) or row.get("session_id") != session_id
+            ]
+            if len(remaining) != len(previous):
+                hist["sessions"] = remaining
+                atomic_write_text(SESSION_HIST_FILE, json.dumps(hist, indent=2, default=str))
+                deleted = True
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        pass
 
     return deleted
