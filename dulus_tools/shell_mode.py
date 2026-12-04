@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
-import subprocess
+import signal
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -58,7 +59,7 @@ class ShellMode:
         self._active = False
 
     async def execute(
-        self, command: str, cwd: Optional[str] = None, timeout: int = 60
+        self, command: str, cwd: Optional[str] = None, timeout: float = 60
     ) -> dict[str, object]:
         """Execute a shell command directly.
 
@@ -77,40 +78,46 @@ class ShellMode:
         self._history.append(command)
 
         try:
-            result = subprocess.run(
+            proc = await asyncio.create_subprocess_shell(
                 command,
-                shell=True,
-                capture_output=True,
-                text=True,
-                # Force UTF-8 + replace — Windows defaults to cp1252 for
-                # text mode pipes, which crashes the reader thread with a
-                # UnicodeDecodeError the moment anything emits an emoji or
-                # accented byte (very common on Spanish dev boxes). Issue
-                # report by KevRojo, 2026-05-14.
-                encoding="utf-8",
-                errors="replace",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
-                timeout=timeout,
                 executable=self._shell,
+                start_new_session=os.name != "nt",
             )
+            reader = asyncio.create_task(proc.communicate())
+            timed_out = False
+            try:
+                stdout, stderr = await asyncio.wait_for(asyncio.shield(reader), timeout)
+            except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+                # The shell may have exited while children still hold its pipes.
+                # Kill the whole POSIX session before draining/reaping it.
+                try:
+                    if os.name != "nt":
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    elif proc.returncode is None:
+                        proc.kill()
+                except ProcessLookupError:
+                    pass
+                stdout, stderr = await reader
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                timed_out = True
 
-            output = result.stdout
-            if result.stderr:
-                output += f"\n[stderr]\n{result.stderr}"
+            # Decode explicitly on every platform, including Windows where
+            # locale-dependent text pipes cannot represent arbitrary UTF-8.
+            output = stdout.decode("utf-8", errors="replace")
+            if stderr:
+                output += "\n[stderr]\n" + stderr.decode("utf-8", errors="replace")
 
             return {
                 "output": output,
-                "message": f"Command exited with code {result.returncode}",
-                "exit_code": result.returncode,
-                "display": [
-                    {"type": "shell", "language": self._shell_name, "command": command}
-                ],
-            }
-        except subprocess.TimeoutExpired:
-            return {
-                "output": "",
-                "message": f"Command timed out after {timeout}s",
-                "exit_code": -1,
+                "message": (
+                    f"Command timed out after {timeout}s" if timed_out
+                    else f"Command exited with code {proc.returncode}"
+                ),
+                "exit_code": -1 if timed_out else proc.returncode,
                 "display": [
                     {"type": "shell", "language": self._shell_name, "command": command}
                 ],
