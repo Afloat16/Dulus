@@ -596,7 +596,7 @@ def _read(file_path: str, limit: int | None = None, offset: int | None = None) -
 
 
 def _line_count(file_path: str) -> str:
-    p = Path(file_path)
+    p = Path(file_path).expanduser()
     if not p.exists():
         return f"Error: file not found: {file_path}"
     try:
@@ -775,7 +775,7 @@ def _search_last_output(pattern: str | None = None, context: int = 2) -> str:
 
 
 def _write(file_path: str, content: str) -> str:
-    p = Path(file_path)
+    p = Path(file_path).expanduser()
     if not isinstance(content, str):
         return (f"Error: content must be a string, got {type(content).__name__}. "
                 "For JSON or other structured files, pass the serialized text.")
@@ -814,7 +814,7 @@ def _as_bool(value) -> bool:
 
 
 def _edit(file_path: str, old_string: str, new_string: str, replace_all: bool = False) -> str:
-    p = Path(file_path)
+    p = Path(file_path).expanduser()
     if not p.exists():
         return f"Error: file not found: {file_path}"
     if not isinstance(old_string, str) or not isinstance(new_string, str):
@@ -1238,7 +1238,7 @@ def _glob(pattern: str, path: str | None = None) -> str:
     # pathlib's Path.glob() rejects absolute patterns ("Non-relative patterns
     # are unsupported"). If the model passes an absolute pattern, split it
     # into the longest non-glob prefix (base) + the rest (relative pattern).
-    p = Path(pattern)
+    p = Path(pattern).expanduser()
     if p.is_absolute() or any(c in pattern for c in (":\\", ":/")):
         parts = p.parts
         split_idx = len(parts)
@@ -1249,9 +1249,9 @@ def _glob(pattern: str, path: str | None = None) -> str:
         base = Path(*parts[:split_idx]) if split_idx > 0 else Path(p.anchor)
         rel_pattern = str(Path(*parts[split_idx:])) if split_idx < len(parts) else "*"
         if path:
-            base = Path(path)
+            base = Path(path).expanduser()
     else:
-        base = Path(path) if path else Path.cwd()
+        base = Path(path).expanduser() if path else Path.cwd()
         rel_pattern = pattern
     try:
         matches = sorted(base.glob(rel_pattern))
@@ -1336,7 +1336,7 @@ def _grep(pattern: str, path: str | None = None, glob: str | None = None,
     if not pattern or not pattern.strip():
         return "Error: pattern is required and cannot be empty."
 
-    search_path = Path(path) if path else Path.cwd()
+    search_path = Path(path).expanduser() if path else Path.cwd()
     if not search_path.exists():
         return f"Error: path not found: {search_path}"
 
@@ -1666,7 +1666,7 @@ def _notebook_edit(
     cell_type: str | None = None,
     edit_mode: str = "replace",
 ) -> str:
-    p = Path(notebook_path)
+    p = Path(notebook_path).expanduser()
     if p.suffix != ".ipynb":
         return "Error: file must be a Jupyter notebook (.ipynb)"
     if not p.exists():
@@ -1793,7 +1793,7 @@ def _run_quietly(cmd: list[str], cwd: str | None = None, timeout: int = 30) -> t
 
 
 def _get_diagnostics(file_path: str, language: str | None = None) -> str:
-    p = Path(file_path)
+    p = Path(file_path).expanduser()
     if not p.exists():
         return f"Error: file not found: {file_path}"
 
