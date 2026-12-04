@@ -4,9 +4,12 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from config import atomic_write_text
 
 from .types import Task, TaskStatus
 
@@ -41,11 +44,15 @@ def _load() -> None:
     _loaded = True
 
 
-def _save() -> None:
-    f = _tasks_file()
-    f.parent.mkdir(parents=True, exist_ok=True)
-    data = {"tasks": [t.to_dict() for t in _tasks.values()]}
-    f.write_text(json.dumps(data, indent=2))
+def _save(previous: dict[str, Task]) -> None:
+    try:
+        f = _tasks_file()
+        data = {"tasks": [t.to_dict() for t in _tasks.values()]}
+        atomic_write_text(f, json.dumps(data, indent=2))
+    except BaseException:
+        _tasks.clear()
+        _tasks.update(previous)
+        raise
 
 
 def _next_id() -> str:
@@ -68,6 +75,7 @@ def create_task(
 ) -> Task:
     with _lock:
         _load()
+        previous = deepcopy(_tasks)
         # Validate status enum
         try:
             task_status = TaskStatus(status)
@@ -84,7 +92,7 @@ def create_task(
             metadata=metadata or {},
         )
         _tasks[task.id] = task
-        _save()
+        _save(previous)
         return task
 
 
@@ -118,6 +126,7 @@ def update_task(
         if task is None:
             return None, []
 
+        previous = deepcopy(_tasks)
         updated_fields: list[str] = []
 
         if subject is not None and subject != task.subject:
@@ -177,7 +186,7 @@ def update_task(
 
         if updated_fields:
             task.updated_at = datetime.now().isoformat()
-            _save()
+            _save(previous)
 
         return task, updated_fields
 
@@ -188,16 +197,19 @@ def delete_task(task_id: str) -> bool:
         task_id = str(task_id)
         if task_id not in _tasks:
             return False
+        previous = deepcopy(_tasks)
         del _tasks[task_id]
-        _save()
+        _save(previous)
         return True
 
 
 def clear_all_tasks() -> None:
     """Remove all tasks (used in tests)."""
     with _lock:
+        _load()
+        previous = deepcopy(_tasks)
         _tasks.clear()
-        _save()
+        _save(previous)
 
 
 def reload_from_disk() -> None:
