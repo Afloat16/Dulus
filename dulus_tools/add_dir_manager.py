@@ -6,14 +6,18 @@ This is the backend for the ``/add-dir`` slash command.
 """
 
 import os
-from pathlib import Path
 from typing import List
+
+
+def _canonical_path(path: str) -> str:
+    """Resolve an approved directory once, including home and symlink aliases."""
+    return os.path.normcase(os.path.realpath(os.path.expanduser(path)))
 
 
 class AddDirManager:
     """Manages additional directories in the workspace.
 
-    Each added directory is stored as an absolute path and validated so
+    Each added directory is stored as a canonical absolute path and validated so
     that:
 
     * it actually exists and is readable,
@@ -22,7 +26,7 @@ class AddDirManager:
     """
 
     def __init__(self, work_dir: str) -> None:
-        self._work_dir = os.path.abspath(work_dir)
+        self._work_dir = _canonical_path(work_dir)
         self._additional_dirs: List[str] = []
 
     # ------------------------------------------------------------------ #
@@ -38,7 +42,7 @@ class AddDirManager:
         Returns:
             ``(success, message)`` tuple.
         """
-        abs_path = os.path.abspath(os.path.expanduser(path))
+        abs_path = _canonical_path(path)
 
         if not os.path.exists(abs_path):
             return False, f"Directory does not exist: {path}"
@@ -84,7 +88,7 @@ class AddDirManager:
         Returns:
             ``True`` if the path was found and removed.
         """
-        abs_path = os.path.abspath(os.path.expanduser(path))
+        abs_path = _canonical_path(path)
         if abs_path in self._additional_dirs:
             self._additional_dirs.remove(abs_path)
             return True
@@ -97,9 +101,13 @@ class AddDirManager:
     @staticmethod
     def _is_within_directory(path: str, directory: str) -> bool:
         """Return ``True`` when *path* is the same as, or inside, *directory*."""
-        path = os.path.abspath(path)
-        directory = os.path.abspath(directory)
-        return path == directory or path.startswith(directory + os.sep)
+        path = _canonical_path(path)
+        directory = _canonical_path(directory)
+        try:
+            return os.path.commonpath((path, directory)) == directory
+        except ValueError:
+            # Different Windows drives have no common directory.
+            return False
 
     def get_combined_file_listing(self) -> str:
         """Human-readable listing of working dir + additional dirs."""
