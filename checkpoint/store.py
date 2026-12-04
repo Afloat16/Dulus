@@ -100,7 +100,7 @@ def _free_bytes(path: Path) -> int | None:
         return None
 
 
-def _has_room_for_backups() -> bool:
+def _has_room_for_backups(required_bytes: int = 0) -> bool:
     """Whether it is safe to write another backup.
 
     Returns False when the store has grown past its ceiling or the disk is
@@ -109,12 +109,12 @@ def _has_room_for_backups() -> bool:
     """
     root = _checkpoints_root()
     free = _free_bytes(root if root.exists() else root.parent)
-    if free is not None and free < _MIN_FREE_BYTES:
+    if free is not None and free - required_bytes < _MIN_FREE_BYTES:
         return False
-    return _dir_size(root) < _MAX_STORE_BYTES
+    return _dir_size(root) + required_bytes <= _MAX_STORE_BYTES
 
 
-def enforce_store_budget() -> int:
+def enforce_store_budget(exclude_session_id: str | None = None) -> int:
     """Evict oldest sessions until the store fits in _MAX_STORE_BYTES.
 
     Age-based cleanup runs on a 30-day cutoff, which is far too slow for a
@@ -154,6 +154,8 @@ def enforce_store_budget() -> int:
     for d in sessions:
         if size <= target:
             break
+        if d.name == exclude_session_id:
+            continue
         freed = _dir_size(d)
         shutil.rmtree(str(d), ignore_errors=True)
         size -= freed
@@ -216,9 +218,9 @@ def track_file_edit(session_id: str, file_path: str) -> str | None:
         return None
 
     # Disk guard: never let a convenience feature fill the user's disk.
-    if not _has_room_for_backups():
-        enforce_store_budget()
-        if not _has_room_for_backups():
+    if not _has_room_for_backups(size):
+        enforce_store_budget(exclude_session_id=session_id)
+        if not _has_room_for_backups(size):
             return None
 
     # Copy file to backups/
@@ -271,6 +273,12 @@ def make_snapshot(
                     continue
                 if size > _MAX_FILE_SIZE:
                     continue
+                if not _has_room_for_backups(size):
+                    enforce_store_budget(exclude_session_id=session_id)
+                    if not _has_room_for_backups(size):
+                        # Keep the last complete snapshot; this turn cannot
+                        # be represented faithfully without its file copy.
+                        return None
                 version = _next_version(path)
                 backup_name = f"{_path_hash(path)}@v{version}"
                 bdir = _backups_dir(session_id)
